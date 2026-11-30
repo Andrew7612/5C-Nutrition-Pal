@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { BackTitle, Page, Segmented, SectionLabel } from '../components/app'
 import { Chip, PrimaryButton } from '../components/ui'
-import { allergensIn, allergensUnknown, byStation, fitsDiet, getMenu, HALLS_WITH_MENUS, isFeatured, rowName, rowNutrients, rowStation, useMenu, usingSampleMenus, type MenuRow } from '../menu'
+import { allergensIn, allergensUnknown, byStation, fitsDiet, getMenu, HALLS_WITH_MENUS, isFeatured, nutritionNote, rowName, rowNutrients, rowStation, useMenu, usingSampleMenus, type MenuRow } from '../menu'
 import { HALLS, homeHall, MEALS, type Hall, type Meal } from '../onboarding'
 import { dayKey, newId, type LogEntry, type Profile } from '../store'
 
@@ -49,13 +49,19 @@ export function HallMenu({ profile, meal: startMeal, onBack, onSave }: { profile
     const n = rowNutrients(row)
     const warn = allergensIn(row, profile.allergens)
     const unknown = allergensUnknown(row, profile.allergens)
+    const note = nutritionNote(row)
     return (
       <li key={row.key} className="flex items-center gap-3 py-2.5">
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-medium">{rowName(row)}</p>
-          <p className="mt-0.5 text-[12px] text-muted tabular-nums">
-            {n.calories ?? '?'} kcal · P {n.protein ?? '?'}g · C {n.carbs ?? '?'}g · F {n.fat ?? '?'}g
-          </p>
+          {/* Grayed out when the numbers are missing or wrong; allergen warnings below stay full strength. */}
+          <p className={`text-[15px] font-medium ${note ? 'text-muted' : ''}`}>{rowName(row)}</p>
+          {note ? (
+            <p className="mt-0.5 text-[12px] italic text-muted">{note}</p>
+          ) : (
+            <p className="mt-0.5 text-[12px] text-muted tabular-nums">
+              {n.calories ?? '?'} kcal · P {n.protein ?? '?'}g · C {n.carbs ?? '?'}g · F {n.fat ?? '?'}g
+            </p>
+          )}
           {warn.length > 0 && <p className="mt-0.5 text-[12px] font-semibold text-c-red">Contains {warn.join(', ').toLowerCase()}</p>}
           {unknown.length > 0 && <p className="mt-0.5 text-[12px] font-semibold text-c-orange">{hall} doesn't list {unknown.join(', ').toLowerCase()} for this dish</p>}
         </div>

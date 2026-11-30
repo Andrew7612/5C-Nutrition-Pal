@@ -40,6 +40,13 @@ export type MenuRow = {
    * column is added in Supabase.
    */
   tier?: number | null
+  /**
+   * Whether the nutrition numbers can be trusted (see all_menu_items.sql): 'ok', 'missing', 'station'
+   * (a whole bar, no single-plate value) or 'suspect' (listed numbers were clearly wrong, so they're
+   * left null). Optional because older rows, and the database before the column is added, don't have it.
+   */
+  nutrition_status?: 'ok' | 'missing' | 'station' | 'suspect' | null
+  nutrition_issue?: string | null
 } & Record<FlagColumn, boolean | null> // null = the hall didn't say
 
 // ---- Names: the UI capitalizes, the database stores lowercase ---------------
@@ -77,6 +84,23 @@ export function rowNutrients(row: MenuRow): Nutrients {
 }
 
 export const rowName = (row: MenuRow) => row.name ?? 'Unnamed item'
+
+/** Why a dish's nutrition can't be shown, or null when its numbers look right. The menu grays these out. */
+export function nutritionNote(row: MenuRow): string | null {
+  switch (row.nutrition_status) {
+    case 'ok':
+      return null
+    case 'suspect':
+      return "The dining hall's nutrition info for this looks wrong, so it's hidden"
+    case 'station':
+      return 'A whole station, so there are no per-plate numbers'
+    case 'missing':
+      return "The dining hall hasn't listed nutrition info for this"
+    default:
+      // Rows from before nutrition_status existed: fall back to whether calories are there.
+      return row.calories == null ? "The dining hall hasn't listed nutrition info for this" : null
+  }
+}
 export const rowStation = (row: MenuRow) => row.station ?? 'Other'
 
 /** A main dish: Bon Appétit "Specials", or any item from a hall that doesn't rank its items. */

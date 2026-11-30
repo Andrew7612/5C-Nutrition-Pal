@@ -70,8 +70,8 @@ menu_frary = cleanJSON(url_frary)
 
 #parsing------------------------------------
 
-#one menu item to test parseItem
-testItem = menu_frank[0]["recipes"]["recipe"][0]
+# (A sample item used to be read here as menu_frank[0]["recipes"]["recipe"][0], which
+# crashed whenever the first entry was a "Closed" day, like Thanksgiving break.)
 
 NUTRIENT_LABELS = (
     "Calories (kcal)~CAL|Total Lipid/Fat (g)~TL|Saturated fatty acid (g)~FAS|"
@@ -113,19 +113,16 @@ def parseItem(recipeDict):
         excluded = set(excluded_indices)
         values = [v for i, v in enumerate(values) if i not in excluded]
         assert len(values) == 16 - len(excluded_indices) #now check if the length updated
-        if all(entry == "NA" for entry in values):
+        if all(entry.strip() in ("NA", "") for entry in values):
             print(recipe["@shortName"] + " has empty nutrients data")
             #this is a case where all entries are NA
             info.update({label: None for label in labels})
             #return info
-        elif values[0] != "NA" and float(values[0]) >= 1000:
-            print(recipe["@shortName"] + " has an abnormal amount of calories")
-            #this is a case where calories are above 1000
-            info.update({label: None for label in labels})
-            #return info
         else:
+            # Values pass through as-is, even 1,000+ kcal ones: menu_database.py
+            # checks them (nutrition_check) so it can record why an item looks wrong.
             for i, label in enumerate(labels):
-                if values[i] == "NA":
+                if values[i].strip() in ("NA", ""):
                     info[label] = None
                 else:
                     info[label] = float(values[i])
@@ -178,7 +175,6 @@ def parseItem(recipeDict):
     # return info_nutrients
 
 #testing the first item in the json
-#print(parseItem(testItem))
 
 # testLocation0 = menu_frank[0]
 # testLocation1 = menu_frank[1]

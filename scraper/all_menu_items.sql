@@ -37,7 +37,16 @@ alter table public.all_menu_items
   -- Bon Appetit halls only (collins, malott, mcconnell): 1 = "Specials" (main dishes),
   -- 2 = "Additional Favorites" (deli, grill basics, drinks), 3 = "Condiments and Extras"
   -- (salad bar, cereal, toppings). Null for the other halls. The app shows tier 1 first.
-  add column if not exists tier           smallint;
+  add column if not exists tier           smallint,
+  -- Can the nutrition numbers be trusted? (menu_database.nutrition_check)
+  --   ok       numbers look right
+  --   missing  the hall lists no nutrition for it
+  --   station  a whole bar or station, so there's no single-plate value
+  --   suspect  numbers were listed but are clearly wrong (a whole pan, a per-gram value);
+  --            the nutrient columns are left null and nutrition_issue says why
+  -- The app grays out anything that isn't ok.
+  add column if not exists nutrition_status text,
+  add column if not exists nutrition_issue  text;
 
 -- the app almost always asks "this date, maybe this hall"
 create index if not exists all_menu_items_date_hall_idx
@@ -68,12 +77,14 @@ begin
     dining_hall, serve_date, meal, station, item_id, name, description, serving,
     calories, protein_g, carbs_g, fat_g, fiber_g, cholesterol_mg, sodium_mg, sugar_g,
     is_vegan, is_vegetarian, is_gluten_free,
-    peanut, tree_nut, milk, egg, soy, sesame, fish, shellfish, wheat, tier)
+    peanut, tree_nut, milk, egg, soy, sesame, fish, shellfish, wheat, tier,
+    nutrition_status, nutrition_issue)
   select
     p_dining_hall, p_serve_date, meal, station, item_id, name, description, serving,
     calories, protein_g, carbs_g, fat_g, fiber_g, cholesterol_mg, sodium_mg, sugar_g,
     is_vegan, is_vegetarian, is_gluten_free,
-    peanut, tree_nut, milk, egg, soy, sesame, fish, shellfish, wheat, tier
+    peanut, tree_nut, milk, egg, soy, sesame, fish, shellfish, wheat, tier,
+    nutrition_status, nutrition_issue
   from jsonb_populate_recordset(null::all_menu_items, p_rows);
 
   get diagnostics inserted = row_count;
