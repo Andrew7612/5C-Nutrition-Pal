@@ -15,7 +15,10 @@ one table that holds every hall and every day (see all_menu_items.sql).
 Rules (from the Menu Format Map):
 - one row per dining hall, date, meal and item
 - nutrients are numbers; missing or unreadable means None, never 0; "< 1" means 0
-- an item with 1000+ calories keeps its row, but all 8 macros become None
+- nutrition_status says whether an item's numbers can be trusted (see nutrition_check):
+  ok, missing, station (a whole bar or station, no single-plate values) or suspect
+  (numbers present but clearly wrong). Suspect items keep their row, but all 8
+  nutrients become None and nutrition_issue says what looked wrong.
 - flags are None when the hall doesn't report them (McConnell reports no allergens)
 - is_gluten_free: True if labeled gluten-free, or the hall tags allergens and the item
   has no wheat/gluten tag; False if it has one; otherwise None
@@ -107,6 +110,8 @@ SCHEMA = {
     "shellfish": "boolean",
     "wheat": "boolean",
     "tier": "smallint",          # Bon Appetit only: 1 specials, 2 additional favorites, 3 condiments/extras; None elsewhere
+    "nutrition_status": "text",  # ok, missing, station or suspect (see nutrition_check)
+    "nutrition_issue": "text",   # why a suspect item was flagged; None otherwise
 }
 
 # shared column -> the key the scrapers use
@@ -160,7 +165,31 @@ HALL_NAMES = {
 }
 HALLS_WITHOUT_ALLERGENS = {"mcconnell"}
 
-CALORIE_LIMIT = 1000
+CALORIE_LIMIT = 1000   # kcal per serving; above this it's almost always a whole pan or batch
+# Below this many kcal per gram, a serving that weighs something is almost always
+# a per-gram value or a typo (Frank's Chicken Bao: 1.67 kcal for 130 g).
+# Plain vegetables and broth sit around 0.1-0.4, so this leaves them alone.
+MIN_KCAL_PER_GRAM = 0.08
+MIN_WEIGHT_FOR_LOW_CHECK = 28   # grams (1 oz); lighter servings can honestly be near zero
+# Bon Appetit rounds 1 oz of celery or lettuce down to 0 kcal, which is honest. A
+# listed 0 only counts as too low once the serving is this heavy.
+MIN_WEIGHT_FOR_ZERO_CHECK = 56   # grams (2 oz)
+# A 1,000+ kcal serving is believable when the hall gives its weight and it's a
+# real plate (a 24 oz pizza, a big burrito), not a pan or a gallon of sauce.
+MAX_PLATE_GRAMS = 1500
+MAX_KCAL_PER_GRAM = 9   # pure fat; anything denser is a typo
+# Drinks and similar near-zero items, skipped by the too-low check.
+NEAR_ZERO_FOODS = re.compile(
+    r"\b(water|coffee|americano|espresso|cold brew|tea|soda|seltzer|diet|zero|broth|stock|ice|vinegar|"
+    r"hot sauce|salsa|pickle|mustard|lemon|lime|herbs?)\b", re.I)
+# Entries that describe a whole bar or station rather than one dish. Pomona's
+# manager confirmed these stand for an entire pan or station, so their numbers
+# can't be fixed; they're marked "station" instead of being reported as errors.
+STATION_NAME = re.compile(
+    r"description|\bing\.? only\b|for allergen only|\bstations?\b|"
+    r"^\W*(today|frank|frary)\W?s\b|^daily special|"
+    r"(?<!granola )(?<!protein )(?<!candy )(?<!energy )(?<!cereal )(?<!lemon )"
+    r"(?<!cookie )(?<!chocolate )(?<!oat )(?<!magic )\bbar\b", re.I)
 
 
 # ---------- record -> rows ----------
@@ -265,6 +294,63 @@ def to_tier(value):
     return int(n) if n in (1, 2, 3) else None
 
 
+def serving_grams(serving):
+    """Weight of a serving in grams from text like '4.5 oz', '1 Piece/5 oz' or '85 g'.
+
+    None when the serving is a count ('1 EA') or a volume ('8 fl oz', '1 cup')."""
+    text = (serving or "").lower()
+    if re.search(r"fl\.?\s*oz|fluid", text):
+        return None
+    match = re.search(r"(?:(\d+)\s+)?(\d+(?:\.\d+)?)(?:\s*/\s*(\d+))?\s*(oz|ounces?|g|grams?|lbs?|pounds?)\b", text)
+    if not match:
+        return None
+    whole, number, denominator, unit = match.groups()
+    amount = float(number) / float(denominator) if denominator else float(number)
+    amount += float(whole or 0)   # "1 1/2 oz"
+    if unit.startswith("oz") or unit.startswith("ounce"):
+        return amount * 28.35
+    if unit.startswith("lb") or unit.startswith("pound"):
+        return amount * 453.6
+    return amount
+
+
+def nutrition_check(nutrients, name, serving):
+    """(status, issue) for one item's nutrients.
+
+    status is "ok", "missing", "station" or "suspect"; issue explains a suspect
+    item in a sentence a dining hall manager can act on, and is None otherwise."""
+    calories = nutrients["calories"]
+    is_station = bool(STATION_NAME.search(name or ""))
+
+    if calories is None:
+        return ("station" if is_station else "missing"), None
+    grams = serving_grams(serving)
+    if calories >= CALORIE_LIMIT:
+        if is_station:
+            return "station", None
+        if not (grams and grams <= MAX_PLATE_GRAMS and calories <= MAX_KCAL_PER_GRAM * grams):
+            return "suspect", f"{calories:,.0f} kcal per serving (likely the whole pan or batch)"
+    if any(v is not None and v < 0 for v in nutrients.values()):
+        return "suspect", "negative nutrient value"
+
+    if (grams and grams >= MIN_WEIGHT_FOR_LOW_CHECK and calories < MIN_KCAL_PER_GRAM * grams
+            and (calories > 0 or grams >= MIN_WEIGHT_FOR_ZERO_CHECK)
+            and not NEAR_ZERO_FOODS.search(name or "")):
+        issue = f"only {calories:g} kcal for {serving.strip()}"
+        # Read as kcal per gram, does it give a believable plate? (Chicken Bao: 1.67 -> ~213 kcal)
+        if 0.3 <= calories <= MAX_KCAL_PER_GRAM and calories * grams < CALORIE_LIMIT * 1.5:
+            issue += f" (looks like a per-gram value; per serving would be about {calories * grams:,.0f} kcal)"
+        return "suspect", issue
+
+    protein, carbs, fat = nutrients["protein_g"], nutrients["carbs_g"], nutrients["fat_g"]
+    if None not in (protein, carbs, fat):
+        from_macros = 4 * protein + 4 * carbs + 9 * fat
+        if abs(from_macros - calories) > max(100, 0.5 * max(calories, from_macros)):
+            return "suspect", (f"{calories:g} kcal listed, but its protein, carbs and fat "
+                               f"add up to about {from_macros:,.0f} kcal")
+    return "ok", None
+
+
 def to_row(record, labels=None):
     """Turn one parsed scraper record into a list of standard rows, one per meal.
 
@@ -276,7 +362,13 @@ def to_row(record, labels=None):
         raise ValueError(f"Unknown dining hall: {record.get('dining_hall')!r}")
 
     nutrients = {col: nutrient_value(record.get(key)) for col, key in NUTRIENTS.items()}
-    if nutrients["calories"] is not None and nutrients["calories"] >= CALORIE_LIMIT:
+    name = clean_text(record.get("shortName"))
+    serving = clean_text(record.get("serving"))
+    status, issue = nutrition_check(nutrients, name, serving)
+    # Keep what was listed, so the report can quote it, but never store numbers
+    # we don't trust: a station or suspect item shows no numbers in the app.
+    listed = dict(nutrients)
+    if status in ("suspect", "station"):
         nutrients = {col: None for col in nutrients}
 
     item_id = clean_text(record.get("itemID"))
@@ -288,12 +380,15 @@ def to_row(record, labels=None):
         "serve_date": to_date(record.get("servedate")),
         "station": clean_station(record.get("category")),
         "item_id": item_id,
-        "name": clean_text(record.get("shortName")),
+        "name": name,
         "description": clean_text(record.get("description")),
-        "serving": clean_text(record.get("serving")),
+        "serving": serving,
         **nutrients,
         **flags_for(record, hall, labels),
         "tier": to_tier(record.get("tier")),
+        "nutrition_status": status,
+        "nutrition_issue": issue,
+        "_listed": listed,   # not uploaded (not in SCHEMA); used by nutrition_report.py
     }
 
     meals = record.get("meal")
