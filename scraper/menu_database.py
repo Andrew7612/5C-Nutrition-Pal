@@ -324,12 +324,12 @@ def load_all_rows():
     One broken scraper doesn't stop the others; it's reported in failed_scrapers."""
     rows, failed = [], []
     sources = [
-        ("bonappetit.bonappetit", [
-            ("parsedMenu_collins", "menu_collins"),
-            ("parsedMenu_malott", "menu_malott"),
-            ("parsedMenu_mcconnel", "menu_mcconnel"),
-        ]),
-        ("frank_frary.pomona", [("MENU_FRANK", None), ("MENU_FRARY", None)]),
+        # one module per hall, so one bad site doesn't sink the others
+        ("bonappetit.collins", [("MENU", "RAW")]),
+        ("bonappetit.malott", [("MENU", "RAW")]),
+        ("bonappetit.mcconnell", [("MENU", "RAW")]),
+        ("frank_frary.frank", [("MENU", None)]),   # separate modules, so one bad
+        ("frank_frary.frary", [("MENU", None)]),   # Pomona feed doesn't sink both halls
         ("hoch.hoch", [("parsedMenu", None)]),
     ]
     for module_name, menus in sources:

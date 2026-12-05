@@ -174,7 +174,7 @@ Load pre-parsed menu nutrition records (list of dicts) into Postgres
 from collections import Counter, defaultdict
 import psycopg
 
-DB_URL = os.environ["DATABASE_URL"]
+DB_URL = os.environ.get("DATABASE_URL")   # None if unset; only the old load() uses it
 TABLE = "menu_items_hoch"
 
 

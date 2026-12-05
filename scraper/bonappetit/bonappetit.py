@@ -28,11 +28,9 @@ import requests
 import re
 
 #extraction---------------------------------------
-
-url_collins = "https://collins-cmc.cafebonappetit.com/cafe/collins/"
-url_malott = "https://scripps.cafebonappetit.com/"
-url_mcconnel = "https://pitzer.cafebonappetit.com/"
-
+# Shared helpers only: nothing is fetched on import. collins.py, malott.py and
+# mcconnell.py each call scrape() on their own site, so one broken site doesn't
+# take down the other two.
 
 
 def cleanJSON(url):
@@ -56,18 +54,7 @@ def cleanJSON(url):
 
     return (finalMenu, date)
 
-output_collins = cleanJSON(url_collins)
-date = output_collins[1]
-menu_collins = output_collins[0]
-output_malott = cleanJSON(url_malott)
-menu_malott = output_malott[0]
-output_mcconnel = cleanJSON(url_mcconnel)
-menu_mcconnel = output_mcconnel[0]
-
 #parsing---------------------------------------
-
-test1 = next(iter(menu_collins.values()))
-#print(test1)
 
 # Diet restrictions + allergens, always added as boolean columns.
 FLAG_COLUMNS = [
@@ -172,10 +159,12 @@ def entireMenu(menu, diningHall):
     returns a list of dicts, with each dict representing one item'''
     return [parseItem(item, diningHall) for item in menu.values()]
 
-#print(entireMenu(menu_collins))
-parsedMenu_collins = entireMenu(menu_collins, "Collins")
-parsedMenu_malott = entireMenu(menu_malott, "Malott")
-parsedMenu_mcconnel = entireMenu(menu_mcconnel, "McConnel")
+
+def scrape(url, diningHall):
+    '''fetch one hall's site and return (raw menu, parsed items)
+    the raw menu is kept because menu_database.py reads allergen labels from it'''
+    raw, _ = cleanJSON(url)
+    return raw, entireMenu(raw, diningHall)
 
 
 
@@ -187,7 +176,7 @@ import psycopg
 from dotenv import load_dotenv
 
 load_dotenv()  # reads DATABASE_URL from the .env file in the repo root
-DB_URL = os.environ["DATABASE_URL"]
+DB_URL = os.environ.get("DATABASE_URL")   # None if unset; only the old load() uses it
 TABLE = "menu_items_collins"
 
 
@@ -249,6 +238,5 @@ def load(data, TABLE, db_url=DB_URL):
 
 
 # if __name__ == "__main__":
+#     from bonappetit.collins import MENU as parsedMenu_collins   (same for malott, mcconnell)
 #     load(parsedMenu_collins, "menu_items_collins")
-#     load(parsedMenu_malott, "menu_items_malott")
-#     load(parsedMenu_mcconnel, "menu_items_mcconnel")

@@ -3,9 +3,7 @@ Notes to reader:
 The extraction section takes the json from the dining hall websites and cuts out small unimportant bits to make the data readable in python
 The parsing section turns the data into a (list of (list of dict)) where the outside list lists by location,
 the inside list lists by menu item, and the dict contains all the descriptive & nutritional info for each menu item
-The upload section uploads the python data into SQL
-
-If you want to visualize the data in a table, change DB_URL to the correct database url and uncomment the last if statement
+Uploading is done by menu_database.py, which imports frank.py and frary.py (each calls scrape() here)
 
 Issues that have not yet been fixed (but can be soon):
 filter by servedate to only include the menu for the current day (this is easy)
@@ -30,7 +28,6 @@ Filtered items for today's menu
 
 
 
-import os
 import requests
 import json
 from datetime import datetime
@@ -41,9 +38,8 @@ today = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y%m%d")
 # print(os.getenv("DATABASE_URL"))
 
 #extraction--------------------------------
-
-url_frank = "https://api.pomona.edu/eatec/Frank.json"
-url_frary = "https://api.pomona.edu/eatec/Frary.json"
+# Shared helpers only: nothing is fetched on import. frank.py and frary.py each
+# call scrape() on their own feed, so one broken feed doesn't take down the other.
 
 
 def cleanJSON(url):
@@ -61,17 +57,11 @@ def cleanJSON(url):
     finalMenu = (data["EatecExchange"])["menu"]
     return finalMenu
 
-menu_frank = cleanJSON(url_frank)
-menu_frary = cleanJSON(url_frary)
-
 #len(menu)=107 because the list menu has 107 elements as of 10/10/2026
 #with each entry separated by location (they're separated for meals & day, but location is the lowest level)
 #recipes: and recipe: are the same thing; they both separate by location
 
 #parsing------------------------------------
-
-#one menu item to test parseItem
-testItem = menu_frank[0]["recipes"]["recipe"][0]
 
 NUTRIENT_LABELS = (
     "Calories (kcal)~CAL|Total Lipid/Fat (g)~TL|Saturated fatty acid (g)~FAS|"
@@ -204,6 +194,8 @@ def parseLocation(locationDict):
         return None
     elif "recipe" in location["recipes"]:
         itemsFile = location["recipes"]["recipe"]
+    else:
+        return None
 
 
     if isinstance(itemsFile, list):
@@ -240,120 +232,8 @@ def entireMenu(entireMenu):
             toReturn += parsed
     return toReturn
 
-#upload----------------------------------------------------------------
-import re
-from datetime import date, datetime
 
-import psycopg
-from psycopg import sql
-from psycopg.types.json import Jsonb
-from dotenv import load_dotenv
-load_dotenv()  # reads DATABASE_URL from the .env file in the repo root
+def scrape(url):
+    '''fetch one hall's feed and return today's parsed items'''
+    return entireMenu(cleanJSON(url))
 
-DB_URL = os.environ["DATABASE_URL"]
- #change this url to reflect the database you want the data to be stored in
-#user and password should be different, port number could be different too
-TABLE_NAME_FRANK = "menu_items_frank"
-TABLE_NAME_FRARY = "menu_items_frary"
-REPLACE_TABLE = True   # False = keep existing rows and append new ones
-
-# Which key holds the item's name. If it isn't found, the first of the
-# fallbacks that exists in the data is used instead.
-NAME_KEY = "shortName"
-NAME_FALLBACKS = ["short_name", "name", "item_name", "description"]
-MENU_FRANK = entireMenu(menu_frank)
-MENU_FRARY = entireMenu(menu_frary)
-
-def get_name(item):
-    for key in [NAME_KEY, *NAME_FALLBACKS]:
-        if key in item:
-            return item[key]
-    return None
-
-
-# Python type of a value -> Postgres column type.
-# This only checks what type the value already is
-PG_TYPES = {
-    str: "text",
-    int: "bigint",
-    float: "double precision",
-    bool: "boolean",
-}
-EMPTY_COLUMN_TYPE = "double precision"   # used when a key is None in every item
-
-
-def load_menus(menus, table, db_url=DB_URL, replace=REPLACE_TABLE):
-    tbl = sql.Identifier(table)
-
-    # Flatten the list of menus into one list of item dicts.
-    # (If MENUS is already a flat list of dicts, use: items = list(menus))
-    items = list(menus)
-    if not items:
-        print("No rows to insert.")
-        return 0
-
-    #collect all keys in order
-    keys = []
-    for item in items:
-        for key in item:
-            if key not in keys:
-                keys.append(key)
-
-    #pick a postgres key type from the types in python
-    col_types = {}
-    for key in keys:
-        first_value = next((item[key] for item in items
-                            if item.get(key) is not None), None)
-        if first_value is None:
-            col_types[key] = EMPTY_COLUMN_TYPE #if all python types are none, this is the postgres type we give the column
-        else:
-            col_types[key] = PG_TYPES.get(type(first_value), "text")
-
-    with psycopg.connect(db_url) as conn:  #commits on clean exit
-        with conn.cursor() as cur:
-            if replace:
-                cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(tbl))
-
-            #row_id is different from itemID, it's used for increments
-            #this creates a table with columns for each key in each dict for each item
-            column_defs = sql.SQL(",\n    ").join(
-                sql.SQL("{} {}").format(sql.Identifier(key), sql.SQL(col_types[key]))
-                for key in keys
-            )
-            cur.execute(sql.SQL("""
-                CREATE TABLE IF NOT EXISTS {} (
-                    row_id      bigserial PRIMARY KEY,
-                    {},
-                    inserted_at timestamptz NOT NULL DEFAULT now()
-                )
-            """).format(tbl, column_defs))
-
-            #if replace = False, we append more columns onto the existing table instead of replacing columns
-            if not replace:
-                for key in keys:
-                    cur.execute(
-                        sql.SQL("ALTER TABLE {} ADD COLUMN IF NOT EXISTS {} {}").format(
-                            tbl, sql.Identifier(key), sql.SQL(col_types[key])
-                        )
-                    )
-
-            #insert column names into postgres
-            insert = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
-                tbl,
-                sql.SQL(", ").join(sql.Identifier(key) for key in keys),
-                sql.SQL(", ").join(sql.Placeholder() for _ in keys),
-            )
-
-            #create tuples for each menu item and insert them into the table
-            rows = [tuple(item.get(key) for key in keys) for item in items]
-            cur.executemany(insert, rows)
-
-    print(f"Inserted {len(rows)} rows into {table} with {len(keys)} columns.")
-    return len(rows)
-
-# if __name__ == "__main__":
-#     load_menus(MENU_FRANK, TABLE_NAME_FRANK)
-#     load_menus(MENU_FRARY, TABLE_NAME_FRARY)
-
-#uncomment this last if statement to load in the data from python to SQL to visualize it
-#you will need to change the url to match the desired SQL server
