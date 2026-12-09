@@ -35,11 +35,17 @@ export interface AppState {
   profile: Profile
   /** True once onboarding is finished or the user logged in. */
   signedIn: boolean
+  /** The Supabase account this data belongs to; undefined before login, or when running without Supabase. */
+  userId?: string
   logs: LogEntry[]
   myFoods: MyFood[]
 }
 
+// Each account's logs and settings are saved under their own key, so two people
+// sharing a phone never see each other's meals. The plain key holds the signed-out
+// state (and everything from before accounts were real).
 const KEY = '5cfit:v1'
+const keyFor = (userId?: string) => (userId ? `${KEY}:${userId}` : KEY)
 
 export const emptyState: AppState = {
   profile: withoutPassword(initialData),
@@ -53,10 +59,26 @@ export function withoutPassword(data: OnboardingData): Profile {
   return profile
 }
 
+/** The current state: the last account that was logged in here, else the signed-out state. */
 function load(): AppState {
+  const current = read(KEY_CURRENT_USER)
+  return (current && loadFor(current)) || loadFor(undefined) || emptyState
+}
+
+const KEY_CURRENT_USER = `${KEY}:current-user`
+const read = (key: string) => {
   try {
-    const raw = localStorage.getItem(KEY)
-    if (!raw) return emptyState
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+/** Saved state for one account (or the signed-out state), or null if there's none on this device. */
+export function loadFor(userId: string | undefined): AppState | null {
+  try {
+    const raw = read(keyFor(userId))
+    if (!raw) return null
     const saved = JSON.parse(raw) as Partial<AppState>
     // Merge over defaults so settings added later get a value for older saves.
     return {
@@ -69,7 +91,16 @@ function load(): AppState {
       },
     }
   } catch {
-    return emptyState
+    return null
+  }
+}
+
+/** Clear the signed-out state, once its meals have moved into an account. */
+export function forgetSignedOut() {
+  try {
+    localStorage.removeItem(KEY)
+  } catch {
+    // nothing saved, nothing to clear
   }
 }
 
@@ -78,7 +109,9 @@ export function useAppState() {
   const [state, setState] = useState<AppState>(load)
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(state))
+      localStorage.setItem(keyFor(state.userId), JSON.stringify(state))
+      if (state.userId) localStorage.setItem(KEY_CURRENT_USER, state.userId)
+      else localStorage.removeItem(KEY_CURRENT_USER)
     } catch {
       // Private mode or storage full: keep working in memory.
     }
