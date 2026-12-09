@@ -125,7 +125,9 @@ export function SectionLabel({ children }: { children: ReactNode }) {
 
 /** One ring per tracked nutrient, outermost first, filled to total / goal. */
 export function NutrientRings({ ids, totals, goals, size = 168 }: { ids: TrackableId[]; totals: Record<TrackableId, number>; goals: Record<TrackableId, number>; size?: number }) {
-  const width = Math.max(4, Math.min(9, 44 / Math.max(ids.length, 1)))
+  // Thick rings for a few nutrients, thinner ones as more are tracked, so the innermost ring keeps a radius of about 6.
+  const n = Math.max(ids.length, 1)
+  const width = Math.min(9, (39 - 1.5 * (n - 1)) / (n - 0.5))
   return (
     <svg viewBox="0 0 100 100" width={size} height={size} role="img" aria-label="Today's nutrients against your goals">
       <circle cx="50" cy="50" r="49" fill="white" fillOpacity="0.55" />

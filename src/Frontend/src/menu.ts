@@ -51,12 +51,9 @@ export const dbMeal = (meal: Meal) => meal.toLowerCase()
 /** Every all_menu_items.meal value that belongs under a UI meal (Collins also serves a "continental breakfast"). */
 export const dbMeals = (meal: Meal): string[] => (meal === 'Breakfast' ? ['breakfast', 'continental breakfast'] : [dbMeal(meal)])
 
-/** Halls a scraper fills. The others (Oldenborg) are in the UI but have no menu data yet. */
-export const HALLS_WITH_MENUS: readonly Hall[] = ['Frary', 'Frank', 'Collins', 'Malott', 'Hoch', 'McConnell']
-
 // ---- Reading a row ---------------------------------------------------------
 
-/** Which column holds each nutrient the app tracks. Saturated fat isn't scraped yet, so it's never filled. */
+/** Which column holds each nutrient the app tracks. */
 const COLUMN_FOR: Partial<Record<TrackableId, keyof MenuRow>> = {
   calories: 'calories',
   protein: 'protein_g',
@@ -65,6 +62,7 @@ const COLUMN_FOR: Partial<Record<TrackableId, keyof MenuRow>> = {
   fiber: 'fiber_g',
   sugar: 'sugar_g',
   sodium: 'sodium_mg',
+  cholesterol: 'cholesterol_mg',
 }
 
 export function rowNutrients(row: MenuRow): Nutrients {
@@ -77,6 +75,12 @@ export function rowNutrients(row: MenuRow): Nutrients {
 }
 
 export const rowName = (row: MenuRow) => row.name ?? 'Unnamed item'
+
+/**
+ * Whether the hall listed nutrition for this dish. Without calories there's nothing to count, so the menu
+ * grays the dish out and it can't be logged from the menu.
+ */
+export const hasNutrition = (row: MenuRow) => typeof row.calories === 'number' && Number.isFinite(row.calories)
 export const rowStation = (row: MenuRow) => row.station ?? 'Other'
 
 /** A main dish: Bon Appétit "Specials", or any item from a hall that doesn't rank its items. */
@@ -163,7 +167,6 @@ function cached(key: string, load: () => Promise<MenuRow[]>): Promise<MenuRow[]>
 /** One hall's menu for one meal and day. */
 export function getMenu(hall: Hall, meal: Meal, date = new Date()): Promise<MenuRow[]> {
   if (!supabase) return Promise.resolve(sampleMenu(hall, meal, date))
-  if (!HALLS_WITH_MENUS.includes(hall)) return Promise.resolve([])
   const day = dayKey(date)
   return cached(`${day}|${meal}|${hall}`, async () => withKeys(await fetchRows(day, dbMeals(meal), dbHall(hall))))
 }
@@ -180,6 +183,35 @@ export function getMealAllHalls(meal: Meal, date = new Date()): Promise<{ hall: 
     }),
   )
 }
+
+/**
+ * Halls that are closed for the whole day: they have no menu rows at all for that date, for any meal.
+ *
+ * If no hall has rows yet (the daily scrape hasn't run, or the database is down), nothing counts as closed,
+ * so a late scrape doesn't make every hall look shut.
+ */
+export function getClosedHalls(date = new Date()): Promise<Hall[]> {
+  if (!supabase) return Promise.resolve(sampleClosedHalls(date))
+  const day = dayKey(date)
+  let p = closedCache.get(day)
+  if (!p) {
+    p = Promise.all(
+      HALLS.map(async (hall) => {
+        const { count, error } = await supabase!
+          .from('all_menu_items')
+          .select('*', { count: 'exact', head: true })
+          .eq('serve_date', day)
+          .eq('dining_hall', dbHall(hall))
+        if (error) throw new Error(error.message)
+        return [hall, count ?? 0] as const
+      }),
+    ).then((counts) => (counts.some(([, n]) => n > 0) ? counts.filter(([, n]) => n === 0).map(([h]) => h) : []))
+    closedCache.set(day, p)
+    p.catch(() => closedCache.delete(day))
+  }
+  return p
+}
+const closedCache = new Map<string, Promise<Hall[]>>()
 
 export type MenuState<T> = { status: 'loading' } | { status: 'error'; message: string; retry: () => void } | { status: 'ready'; rows: T[] }
 
@@ -242,48 +274,53 @@ const FLAG_COLUMN: Record<Flag, FlagColumn> = {
   Wheat: 'wheat',
 }
 
-// name, station, meals (B breakfast, R brunch, L lunch, D dinner), kcal, protein, carbs, fat, fiber, sugar, sodium, sat fat, serving, flags
-type Dish = [string, string, string, number, number, number, number, number, number, number, number, string, Flag[]]
+// name, station, meals (B breakfast, R brunch, L lunch, D dinner), kcal, protein, carbs, fat, fiber, sugar, sodium (mg),
+// cholesterol (mg), serving, flags. Nutrients are null for dishes the hall lists no nutrition for.
+type N = number | null
+type Dish = [string, string, string, N, N, N, N, N, N, N, N, string, Flag[]]
 
 const DISHES: Dish[] = [
-  ['Scrambled eggs', 'Breakfast', 'BR', 180, 13, 2, 13, 0, 1, 190, 4, '1/2 cup', ['Vegetarian', 'Gluten Free', 'Egg', 'Milk']],
-  ['Buttermilk pancakes', 'Breakfast', 'BR', 320, 8, 52, 9, 2, 14, 520, 3, '3 each', ['Vegetarian', 'Egg', 'Milk', 'Wheat']],
-  ['Turkey sausage', 'Breakfast', 'BR', 140, 12, 1, 10, 0, 1, 410, 3, '2 links', ['Gluten Free']],
+  ['Scrambled eggs', 'Breakfast', 'BR', 180, 13, 2, 13, 0, 1, 190, 370, '1/2 cup', ['Vegetarian', 'Gluten Free', 'Egg', 'Milk']],
+  ['Buttermilk pancakes', 'Breakfast', 'BR', 320, 8, 52, 9, 2, 14, 520, 60, '3 each', ['Vegetarian', 'Egg', 'Milk', 'Wheat']],
+  ['Turkey sausage', 'Breakfast', 'BR', 140, 12, 1, 10, 0, 1, 410, 55, '2 links', ['Gluten Free']],
   ['Steel-cut oatmeal', 'Breakfast', 'B', 150, 5, 27, 3, 4, 1, 10, 0, '1 cup', ['Vegan', 'Vegetarian']],
-  ['Greek yogurt parfait', 'Breakfast', 'BR', 240, 15, 33, 5, 2, 22, 70, 2, '1 cup', ['Vegetarian', 'Milk', 'Tree Nut']],
-  ['Tofu scramble', 'Breakfast', 'BR', 190, 15, 6, 12, 2, 1, 330, 2, '3/4 cup', ['Vegan', 'Vegetarian', 'Gluten Free', 'Soy']],
-  ['Breakfast burrito', 'Breakfast', 'BR', 480, 22, 44, 23, 3, 2, 980, 9, '1 each', ['Egg', 'Milk', 'Wheat']],
-  ['Hash brown potatoes', 'Breakfast', 'BR', 160, 2, 21, 8, 2, 0, 290, 1, '1/2 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
-  ['Avocado toast', 'Bakery', 'BR', 290, 8, 30, 16, 7, 3, 380, 2, '1 slice', ['Vegan', 'Vegetarian', 'Wheat']],
-  ['Blueberry muffin', 'Bakery', 'BRL', 380, 5, 54, 16, 1, 30, 330, 3, '1 each', ['Vegetarian', 'Egg', 'Milk', 'Wheat']],
+  ['Greek yogurt parfait', 'Breakfast', 'BR', 240, 15, 33, 5, 2, 22, 70, 15, '1 cup', ['Vegetarian', 'Milk', 'Tree Nut']],
+  ['Tofu scramble', 'Breakfast', 'BR', 190, 15, 6, 12, 2, 1, 330, 0, '3/4 cup', ['Vegan', 'Vegetarian', 'Gluten Free', 'Soy']],
+  ['Breakfast burrito', 'Breakfast', 'BR', 480, 22, 44, 23, 3, 2, 980, 290, '1 each', ['Egg', 'Milk', 'Wheat']],
+  ['Hash brown potatoes', 'Breakfast', 'BR', 160, 2, 21, 8, 2, 0, 290, 0, '1/2 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
+  ['Avocado toast', 'Bakery', 'BR', 290, 8, 30, 16, 7, 3, 380, 0, '1 slice', ['Vegan', 'Vegetarian', 'Wheat']],
+  ['Blueberry muffin', 'Bakery', 'BRL', 380, 5, 54, 16, 1, 30, 330, 45, '1 each', ['Vegetarian', 'Egg', 'Milk', 'Wheat']],
   ['Fresh fruit cup', 'Salad bar', 'BRLD', 70, 1, 18, 0, 2, 14, 0, 0, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
-  ['Chicken shawarma', 'Grill', 'LD', 430, 36, 28, 18, 2, 3, 760, 4, '1 plate', ['Gluten Free', 'Sesame']],
-  ['Black bean burger', 'Grill', 'LD', 380, 19, 46, 13, 9, 5, 640, 2, '1 each', ['Vegan', 'Vegetarian', 'Wheat', 'Soy']],
-  ['Classic cheeseburger', 'Grill', 'LD', 610, 34, 40, 34, 2, 8, 980, 15, '1 each', ['Milk', 'Wheat', 'Sesame']],
-  ['Sweet potato fries', 'Grill', 'LD', 260, 3, 36, 12, 4, 7, 300, 1, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
-  ['Grilled chicken breast', 'Grill', 'LD', 190, 35, 0, 4, 0, 0, 380, 1, '4 oz', ['Gluten Free']],
-  ['Quinoa salad', 'Salad bar', 'LD', 220, 7, 32, 7, 5, 4, 260, 1, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
-  ['Caesar salad', 'Salad bar', 'LD', 280, 8, 14, 21, 3, 2, 520, 5, '2 cups', ['Fish', 'Egg', 'Milk', 'Wheat']],
-  ['Hummus and pita', 'Salad bar', 'L', 260, 9, 34, 10, 6, 1, 420, 1, '1/2 cup', ['Vegan', 'Vegetarian', 'Sesame', 'Wheat']],
-  ['Spinach and feta salad', 'Salad bar', 'LD', 180, 7, 9, 13, 3, 4, 410, 5, '2 cups', ['Vegetarian', 'Gluten Free', 'Milk']],
-  ['Margherita pizza', 'Pizza', 'LD', 290, 12, 34, 11, 2, 3, 610, 5, '1 slice', ['Vegetarian', 'Milk', 'Wheat']],
-  ['Pepperoni pizza', 'Pizza', 'LD', 330, 14, 34, 15, 2, 3, 760, 6, '1 slice', ['Milk', 'Wheat']],
-  ['Turkey pesto panini', 'Deli', 'L', 520, 31, 46, 23, 3, 4, 1190, 7, '1 each', ['Milk', 'Wheat', 'Tree Nut']],
-  ['Veggie wrap', 'Deli', 'L', 410, 13, 52, 17, 7, 5, 820, 4, '1 each', ['Vegetarian', 'Wheat', 'Milk']],
-  ['Tomato basil soup', 'Soup', 'LD', 160, 4, 20, 7, 3, 11, 690, 3, '1 cup', ['Vegetarian', 'Gluten Free', 'Milk']],
-  ['Chicken tortilla soup', 'Soup', 'LD', 190, 15, 17, 7, 3, 3, 840, 2, '1 cup', ['Gluten Free']],
-  ['Salmon, lemon dill', 'Mainline', 'D', 360, 34, 4, 22, 0, 1, 320, 4, '5 oz', ['Gluten Free', 'Fish']],
-  ['Beef and broccoli', 'Mainline', 'D', 410, 31, 22, 21, 3, 9, 880, 7, '1 cup', ['Soy', 'Wheat']],
-  ['Chickpea tikka masala', 'Mainline', 'LD', 340, 12, 44, 13, 10, 8, 610, 5, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
+  ['Chicken shawarma', 'Grill', 'LD', 430, 36, 28, 18, 2, 3, 760, 110, '1 plate', ['Gluten Free', 'Sesame']],
+  ['Black bean burger', 'Grill', 'LD', 380, 19, 46, 13, 9, 5, 640, 0, '1 each', ['Vegan', 'Vegetarian', 'Wheat', 'Soy']],
+  ['Classic cheeseburger', 'Grill', 'LD', 610, 34, 40, 34, 2, 8, 980, 105, '1 each', ['Milk', 'Wheat', 'Sesame']],
+  ['Sweet potato fries', 'Grill', 'LD', 260, 3, 36, 12, 4, 7, 300, 0, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
+  ['Grilled chicken breast', 'Grill', 'LD', 190, 35, 0, 4, 0, 0, 380, 95, '4 oz', ['Gluten Free']],
+  ['Quinoa salad', 'Salad bar', 'LD', 220, 7, 32, 7, 5, 4, 260, 0, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
+  ['Caesar salad', 'Salad bar', 'LD', 280, 8, 14, 21, 3, 2, 520, 25, '2 cups', ['Fish', 'Egg', 'Milk', 'Wheat']],
+  ['Hummus and pita', 'Salad bar', 'L', 260, 9, 34, 10, 6, 1, 420, 0, '1/2 cup', ['Vegan', 'Vegetarian', 'Sesame', 'Wheat']],
+  ['Spinach and feta salad', 'Salad bar', 'LD', 180, 7, 9, 13, 3, 4, 410, 25, '2 cups', ['Vegetarian', 'Gluten Free', 'Milk']],
+  ['Margherita pizza', 'Pizza', 'LD', 290, 12, 34, 11, 2, 3, 610, 25, '1 slice', ['Vegetarian', 'Milk', 'Wheat']],
+  ['Pepperoni pizza', 'Pizza', 'LD', 330, 14, 34, 15, 2, 3, 760, 30, '1 slice', ['Milk', 'Wheat']],
+  ['Turkey pesto panini', 'Deli', 'L', 520, 31, 46, 23, 3, 4, 1190, 65, '1 each', ['Milk', 'Wheat', 'Tree Nut']],
+  ['Veggie wrap', 'Deli', 'L', 410, 13, 52, 17, 7, 5, 820, 15, '1 each', ['Vegetarian', 'Wheat', 'Milk']],
+  ['Tomato basil soup', 'Soup', 'LD', 160, 4, 20, 7, 3, 11, 690, 20, '1 cup', ['Vegetarian', 'Gluten Free', 'Milk']],
+  ['Chicken tortilla soup', 'Soup', 'LD', 190, 15, 17, 7, 3, 3, 840, 35, '1 cup', ['Gluten Free']],
+  ['Salmon, lemon dill', 'Mainline', 'D', 360, 34, 4, 22, 0, 1, 320, 90, '5 oz', ['Gluten Free', 'Fish']],
+  ['Beef and broccoli', 'Mainline', 'D', 410, 31, 22, 21, 3, 9, 880, 70, '1 cup', ['Soy', 'Wheat']],
+  ['Chickpea tikka masala', 'Mainline', 'LD', 340, 12, 44, 13, 10, 8, 610, 0, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
   ['Steamed jasmine rice', 'Mainline', 'LD', 200, 4, 45, 0, 1, 0, 0, 0, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
-  ['Roast turkey breast', 'Mainline', 'D', 170, 30, 1, 5, 0, 0, 450, 1, '4 oz', ['Gluten Free']],
-  ['Shrimp pad thai', 'Wok', 'LD', 520, 24, 66, 18, 3, 16, 1240, 3, '1 bowl', ['Shellfish', 'Egg', 'Peanut', 'Soy']],
-  ['Teriyaki tofu bowl', 'Wok', 'LD', 450, 21, 62, 13, 5, 14, 1020, 2, '1 bowl', ['Vegan', 'Vegetarian', 'Soy', 'Wheat', 'Sesame']],
-  ['Pasta primavera', 'Pasta', 'LD', 430, 14, 64, 13, 6, 7, 540, 4, '1 1/2 cups', ['Vegetarian', 'Wheat', 'Milk']],
-  ['Spaghetti and meatballs', 'Pasta', 'D', 590, 29, 68, 21, 5, 10, 1030, 8, '1 1/2 cups', ['Egg', 'Milk', 'Wheat']],
-  ['Roasted vegetables', 'Vegan', 'LD', 110, 3, 14, 5, 4, 6, 190, 1, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
+  ['Roast turkey breast', 'Mainline', 'D', 170, 30, 1, 5, 0, 0, 450, 75, '4 oz', ['Gluten Free']],
+  ['Shrimp pad thai', 'Wok', 'LD', 520, 24, 66, 18, 3, 16, 1240, 215, '1 bowl', ['Shellfish', 'Egg', 'Peanut', 'Soy']],
+  ['Teriyaki tofu bowl', 'Wok', 'LD', 450, 21, 62, 13, 5, 14, 1020, 0, '1 bowl', ['Vegan', 'Vegetarian', 'Soy', 'Wheat', 'Sesame']],
+  ['Pasta primavera', 'Pasta', 'LD', 430, 14, 64, 13, 6, 7, 540, 15, '1 1/2 cups', ['Vegetarian', 'Wheat', 'Milk']],
+  ['Spaghetti and meatballs', 'Pasta', 'D', 590, 29, 68, 21, 5, 10, 1030, 85, '1 1/2 cups', ['Egg', 'Milk', 'Wheat']],
+  ['Roasted vegetables', 'Vegan', 'LD', 110, 3, 14, 5, 4, 6, 190, 0, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
   ['Lentil stew', 'Vegan', 'LD', 230, 14, 36, 3, 13, 4, 480, 0, '1 cup', ['Vegan', 'Vegetarian', 'Gluten Free']],
-  ['Chocolate chip cookie', 'Bakery', 'LD', 210, 2, 28, 10, 1, 17, 160, 6, '1 each', ['Vegetarian', 'Egg', 'Milk', 'Wheat', 'Soy']],
+  // No nutrition listed, like some real dining hall items. Shown grayed out on every sample menu.
+  ['Made-to-order omelet', 'Breakfast', 'BR', null, null, null, null, null, null, null, null, '1 each', ['Vegetarian', 'Gluten Free', 'Egg', 'Milk']],
+  ['Pozole rojo', 'Soup', 'LD', null, null, null, null, null, null, null, null, '1 cup', ['Gluten Free']],
+  ['Chocolate chip cookie', 'Bakery', 'LD', 210, 2, 28, 10, 1, 17, 160, 25, '1 each', ['Vegetarian', 'Egg', 'Milk', 'Wheat', 'Soy']],
 ]
 
 const MEAL_CODE: Record<Meal, string> = { Breakfast: 'B', Brunch: 'R', Lunch: 'L', Dinner: 'D' }
@@ -296,7 +333,7 @@ function hash(s: string): number {
 }
 
 function sampleRow(dish: Dish, hall: Hall, meal: Meal, i: number, servedate: string): MenuRow {
-  const [name, station, , kcal, protein, carbs, fat, fiber, sugar, sodium, , serving, flags] = dish
+  const [name, station, , kcal, protein, carbs, fat, fiber, sugar, sodium, cholesterol, serving, flags] = dish
   const row: MenuRow = {
     key: `sample|${hall}|${meal}|${i}`,
     dining_hall: dbHall(hall),
@@ -312,7 +349,7 @@ function sampleRow(dish: Dish, hall: Hall, meal: Meal, i: number, servedate: str
     carbs_g: carbs,
     fat_g: fat,
     fiber_g: fiber,
-    cholesterol_mg: null,
+    cholesterol_mg: cholesterol,
     sodium_mg: sodium,
     sugar_g: sugar,
     // The sample data lists every allergen and diet, so anything not flagged is a known "no".
@@ -335,11 +372,18 @@ function sampleRow(dish: Dish, hall: Hall, meal: Meal, i: number, servedate: str
 
 /** Sample menu for one hall and meal. Synchronous, for the /?demo history and for running without Supabase. */
 export function sampleMenu(hall: Hall, meal: Meal, date = new Date()): MenuRow[] {
+  if (sampleClosedHalls(date).includes(hall)) return []
   const servedate = dayKey(date)
   const seed = `${hall}|${servedate.replace(/-/g, '')}`
   return DISHES.map((d, i) => [d, i] as const)
     .filter(([d]) => d[2].includes(MEAL_CODE[meal]))
     // Frary keeps the three dishes from the screen flow board so the demo matches it.
-    .filter(([d]) => (hall === 'Frary' && ['Chicken shawarma', 'Black bean burger', 'Quinoa salad'].includes(d[0])) || hash(seed + d[0]) % 3 !== 0)
+    .filter(([d]) => (hall === 'Frary' && ['Chicken shawarma', 'Black bean burger', 'Quinoa salad'].includes(d[0])) || d[3] == null || hash(seed + d[0]) % 3 !== 0)
     .map(([d, i]) => sampleRow(d, hall, meal, i, servedate))
+}
+
+/** Sample closures: one hall (never Frary, the default) is closed each day, so the closed state shows up without Supabase. */
+function sampleClosedHalls(date: Date): Hall[] {
+  const others = HALLS.filter((h) => h !== 'Frary')
+  return [others[hash(dayKey(date)) % others.length]]
 }

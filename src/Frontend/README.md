@@ -33,7 +33,7 @@ Deploying on Vercel: Root Directory `src/Frontend`, framework Vite (build `npm r
 1. **Sign up** (`SignUp.tsx`): any email + password. "I already have an account: log in" skips onboarding and opens Today.
 2. **Name + college** (`NameCollege.tsx`): the college sets the home dining hall.
 3. **Background gradient** (`Background.tsx`)
-4. **What do you want to track?** (`Tracking.tsx`): calories, protein, carbs, fat, fiber, sugar, sodium, saturated fat, or "just log meals, no numbers".
+4. **What do you want to track?** (`Tracking.tsx`): calories, protein, carbs, fat, fiber, sugar, sodium, cholesterol, or "just log meals, no numbers".
 5. **Allergens + dietary preferences** (`DietAllergens.tsx`), then Today.
 
 ## Main app
@@ -47,7 +47,7 @@ A tab bar (Stats, Log, Me) sits on every main screen, and screens use the gradie
 
 Logs, My Foods and settings are saved in `localStorage` (`src/store.ts`); the password is never stored.
 
-`src/menu.ts` fetches menus (`getMenu` for one hall and meal, `getMealAllHalls` for the Tonight pick), caches them per day, and maps UI names (`Frary`, `Dinner`) to the lowercase values in the table. Allergen and diet flags can be null when a hall doesn't report them (McConnell lists no allergens): the menu then says the allergen isn't listed, and the Tonight pick skips the dish. Oldenborg has no scraper yet, and saturated fat isn't scraped, so neither shows menu data.
+`src/menu.ts` fetches menus (`getMenu` for one hall and meal, `getMealAllHalls` for the Tonight pick), caches them per day, and maps UI names (`Frary`, `Dinner`) to the lowercase values in the table. Allergen and diet flags can be null when a hall doesn't report them (McConnell lists no allergens): the menu then says the allergen isn't listed, and the Tonight pick skips the dish. Dishes with no calories listed are grayed out with "No nutrition info currently available" and can't be added. A hall with no rows at all for today counts as closed for the day (`getClosedHalls`): its chip is grayed out with a note, unless no hall has rows yet (the scrape hasn't run). The sample menus close one hall a day and include two dishes without nutrition so both states show.
 
 Bon Appétit halls (Collins, Malott, McConnell) list every component, so a meal can have 250+ rows. Their `tier` column ranks them: 1 "Specials" (main dishes), 2 "Additional Favorites", 3 "Condiments and Extras". The menu shows main dishes first and folds the rest of each station under "N more items" (search shows everything); stations with no main dish, like the salad bar, sink to the bottom. Other halls have no tier, so all their items count as main dishes. Collins' "continental breakfast" shows under Breakfast.
 

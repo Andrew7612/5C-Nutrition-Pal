@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Card, Check, Flame, fmtNum, NutrientRings, Page, type Tab } from '../components/app'
-import { allergensIn, allergensUnknown, fitsDiet, getMealAllHalls, isFeatured, rowName, rowNutrients, useMenu, type MenuRow } from '../menu'
+import { allergensIn, allergensUnknown, fitsDiet, getMealAllHalls, hasNutrition, isFeatured, rowName, rowNutrients, useMenu, type MenuRow } from '../menu'
 import { MEALS, TRACKABLES, type Hall, type Meal } from '../onboarding'
 import { dayKey, newId, streak, sumNutrients, type AppState, type LogEntry } from '../store'
 
@@ -12,7 +12,7 @@ function tonightPick(dinner: { hall: Hall; row: MenuRow }[], state: AppState, ea
   const budget = Math.max(350, profile.goals.calories - eatenKcal)
   let best: { hall: Hall; row: MenuRow; score: number } | undefined
   for (const { hall, row } of dinner) {
-    if (!isFeatured(row)) continue // a main dish, not a salad bar topping or a drink
+    if (!isFeatured(row) || !hasNutrition(row)) continue // a main dish with nutrition listed, not a salad bar topping or a drink
     const n = rowNutrients(row)
     const kcal = n.calories ?? 0
     if (kcal < 250 || kcal > budget) continue

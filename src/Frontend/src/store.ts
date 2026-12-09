@@ -53,6 +53,21 @@ export function withoutPassword(data: OnboardingData): Profile {
   return profile
 }
 
+/**
+ * Fix up a profile saved by an older version of the app. Saturated fat was replaced by cholesterol
+ * (the dining halls list cholesterol, not saturated fat), so anyone tracking it now tracks cholesterol,
+ * and any nutrient id the app no longer knows is dropped.
+ */
+export function migrateProfile(profile: Profile): Profile {
+  const known = new Set<string>(TRACKABLES.map((t) => t.id))
+  const tracking = (profile.tracking as string[]).map((id) => (id === 'satFat' ? 'cholesterol' : id))
+  return {
+    ...profile,
+    tracking: [...new Set(tracking)].filter((id) => known.has(id)) as TrackableId[],
+    goals: Object.fromEntries(TRACKABLES.map((t) => [t.id, profile.goals?.[t.id] ?? t.goal])) as Record<TrackableId, number>,
+  }
+}
+
 function load(): AppState {
   try {
     const raw = localStorage.getItem(KEY)
@@ -62,11 +77,11 @@ function load(): AppState {
     return {
       ...emptyState,
       ...saved,
-      profile: {
+      profile: migrateProfile({
         ...emptyState.profile,
         ...saved.profile,
         goals: { ...emptyState.profile.goals, ...saved.profile?.goals },
-      },
+      }),
     }
   } catch {
     return emptyState

@@ -53,6 +53,7 @@ export function Chip({
   onClick,
   children,
   tone = 'default',
+  disabled = false,
   className = '',
 }: {
   selected: boolean
@@ -60,6 +61,8 @@ export function Chip({
   children: ReactNode
   /** "danger" shows a selected chip as a red warning, used for allergens. */
   tone?: 'default' | 'danger'
+  /** Grayed out and can't be tapped, like a dining hall that's closed today. */
+  disabled?: boolean
   className?: string
 }) {
   const selectedClass = tone === 'danger' ? 'border-c-red bg-c-red/10 text-c-red' : 'border-ink bg-ink text-white'
@@ -67,9 +70,10 @@ export function Chip({
     <button
       type="button"
       aria-pressed={selected}
+      disabled={disabled}
       onClick={onClick}
-      className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-[15px] font-medium transition active:scale-[0.97] ${
-        selected ? selectedClass : 'border-line bg-white text-ink'
+      className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-[15px] font-medium transition ${
+        disabled ? 'border-line bg-white/50 text-ink/35' : `active:scale-[0.97] ${selected ? selectedClass : 'border-line bg-white text-ink'}`
       } ${className}`}
     >
       {selected && tone === 'danger' && (

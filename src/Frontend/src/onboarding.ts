@@ -1,6 +1,6 @@
 export type College = 'Pomona' | 'CMC' | 'Scripps' | 'Harvey Mudd' | 'Pitzer'
 
-export const HALLS = ['Frary', 'Frank', 'Oldenborg', 'Collins', 'Malott', 'Hoch', 'McConnell'] as const
+export const HALLS = ['Frary', 'Frank', 'Collins', 'Malott', 'Hoch', 'McConnell'] as const
 export type Hall = (typeof HALLS)[number]
 
 /** Each college's home dining hall, shown first on menus. */
@@ -59,7 +59,7 @@ export const TRACKABLES = [
   { id: 'fiber', label: 'Fiber', unit: 'grams', short: 'g', goal: 30, color: '#30a46c' },
   { id: 'sugar', label: 'Sugar', unit: 'grams', short: 'g', goal: 50, color: '#c86fd8' },
   { id: 'sodium', label: 'Sodium', unit: 'milligrams', short: 'mg', goal: 2300, color: '#8b8d98' },
-  { id: 'satFat', label: 'Saturated fat', unit: 'grams', short: 'g', goal: 20, color: '#12a594' },
+  { id: 'cholesterol', label: 'Cholesterol', unit: 'milligrams', short: 'mg', goal: 300, color: '#12a594' },
 ] as const
 
 export type TrackableId = (typeof TRACKABLES)[number]['id']

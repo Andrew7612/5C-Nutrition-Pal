@@ -1,17 +1,29 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BackTitle, Page, Segmented, SectionLabel } from '../components/app'
 import { Chip, PrimaryButton } from '../components/ui'
-import { allergensIn, allergensUnknown, byStation, fitsDiet, getMenu, HALLS_WITH_MENUS, isFeatured, rowName, rowNutrients, rowStation, useMenu, usingSampleMenus, type MenuRow } from '../menu'
+import { allergensIn, allergensUnknown, byStation, fitsDiet, getClosedHalls, getMenu, hasNutrition, isFeatured, rowName, rowNutrients, rowStation, useMenu, usingSampleMenus, type MenuRow } from '../menu'
 import { HALLS, homeHall, MEALS, type Hall, type Meal } from '../onboarding'
 import { dayKey, newId, type LogEntry, type Profile } from '../store'
 
 export function HallMenu({ profile, meal: startMeal, onBack, onSave }: { profile: Profile; meal: Meal; onBack: () => void; onSave: (e: LogEntry[]) => void }) {
   const [meal, setMeal] = useState<Meal>(startMeal)
   const [hall, setHall] = useState<Hall>(homeHall(profile.college))
+  // Set once the user taps a hall, so a late "closed today" answer doesn't move them.
+  const [hallTapped, setHallTapped] = useState(false)
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<Map<string, { hall: Hall; row: MenuRow }>>(new Map())
   // Stations whose "more items" are open, keyed by hall|meal|station.
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+
+  const closedState = useMenu(() => getClosedHalls(), [])
+  const closed = closedState.status === 'ready' ? closedState.rows : []
+  const hallClosed = closed.includes(hall)
+  // If the home hall is closed today, start on the first open one instead.
+  useEffect(() => {
+    if (hallTapped || !closed.includes(hall)) return
+    const open = HALLS.find((h) => !closed.includes(h))
+    if (open) setHall(open)
+  }, [closed, hall, hallTapped])
 
   const menu = useMenu(() => getMenu(hall, meal), [hall, meal])
   const rows = menu.status === 'ready' ? menu.rows : []
@@ -49,22 +61,32 @@ export function HallMenu({ profile, meal: startMeal, onBack, onSave }: { profile
     const n = rowNutrients(row)
     const warn = allergensIn(row, profile.allergens)
     const unknown = allergensUnknown(row, profile.allergens)
+    // No nutrition listed: grayed out and can't be added, since there'd be nothing to count.
+    const known = hasNutrition(row)
     return (
       <li key={row.key} className="flex items-center gap-3 py-2.5">
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-medium">{rowName(row)}</p>
-          <p className="mt-0.5 text-[12px] text-muted tabular-nums">
-            {n.calories ?? '?'} kcal · P {n.protein ?? '?'}g · C {n.carbs ?? '?'}g · F {n.fat ?? '?'}g
-          </p>
+          <p className={`text-[15px] font-medium ${known ? '' : 'text-ink/40'}`}>{rowName(row)}</p>
+          {known ? (
+            <p className="mt-0.5 text-[12px] text-muted tabular-nums">
+              {n.calories} kcal · P {n.protein ?? '?'}g · C {n.carbs ?? '?'}g · F {n.fat ?? '?'}g
+              {n.cholesterol != null && ` · Chol ${n.cholesterol}mg`}
+            </p>
+          ) : (
+            <p className="mt-0.5 text-[12px] text-ink/45 italic">No nutrition info currently available</p>
+          )}
           {warn.length > 0 && <p className="mt-0.5 text-[12px] font-semibold text-c-red">Contains {warn.join(', ').toLowerCase()}</p>}
           {unknown.length > 0 && <p className="mt-0.5 text-[12px] font-semibold text-c-orange">{hall} doesn't list {unknown.join(', ').toLowerCase()} for this dish</p>}
         </div>
         <button
           type="button"
           onClick={() => toggle(row)}
+          disabled={!known}
           aria-pressed={on}
-          aria-label={on ? `Remove ${rowName(row)}` : `Add ${rowName(row)}`}
-          className={`grid size-10 shrink-0 place-items-center rounded-full border-2 transition active:scale-90 ${on ? 'border-c-green bg-c-green text-white' : 'border-ink text-ink'}`}
+          aria-label={!known ? `${rowName(row)}: no nutrition info, can't be added` : on ? `Remove ${rowName(row)}` : `Add ${rowName(row)}`}
+          className={`grid size-10 shrink-0 place-items-center rounded-full border-2 transition ${
+            !known ? 'border-ink/15 text-ink/20' : `active:scale-90 ${on ? 'border-c-green bg-c-green text-white' : 'border-ink text-ink'}`
+          }`}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             {on ? <path d="M20 6 9 17l-5-5" /> : <path d="M12 5v14M5 12h14" />}
@@ -94,11 +116,26 @@ export function HallMenu({ profile, meal: startMeal, onBack, onSave }: { profile
       <SectionLabel>Dining hall</SectionLabel>
       <div className="flex flex-wrap gap-2">
         {HALLS.map((h) => (
-          <Chip key={h} selected={h === hall} onClick={() => setHall(h)} className="min-h-10 px-3.5 text-[14px]">
+          <Chip
+            key={h}
+            selected={h === hall}
+            disabled={closed.includes(h)}
+            onClick={() => {
+              setHall(h)
+              setHallTapped(true)
+            }}
+            className="min-h-10 px-3.5 text-[14px]"
+          >
             {h}
+            {closed.includes(h) && <span className="text-[12px] font-normal">· Closed</span>}
           </Chip>
         ))}
       </div>
+      {closed.length > 0 && (
+        <p className="mt-2 text-[13px] text-ink/60">
+          {listNames(closed)} {closed.length === 1 ? 'is' : 'are'} closed for the day.
+        </p>
+      )}
 
       <label className="mt-4 flex h-12 items-center gap-2.5 rounded-2xl bg-white px-4">
         <svg className="shrink-0 text-muted" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -135,8 +172,8 @@ export function HallMenu({ profile, meal: startMeal, onBack, onSave }: { profile
           <p className="rounded-3xl bg-white/70 p-5 text-center text-[14px] text-muted">
             {q
               ? `Nothing matches "${query.trim()}".`
-              : !HALLS_WITH_MENUS.includes(hall)
-                ? `We don't have ${hall}'s menu yet.`
+              : hallClosed
+                ? `${hall} is closed for the day.`
                 : `No ${meal.toLowerCase()} menu for ${hall} today. It may not be posted yet, or ${hall} isn't serving ${meal.toLowerCase()}.`}
           </p>
         )}
@@ -173,4 +210,9 @@ function toggleIn(set: Set<string>, key: string): Set<string> {
   if (next.has(key)) next.delete(key)
   else next.add(key)
   return next
+}
+
+/** "Frank", "Frank and Hoch", "Frank, Hoch and Collins". */
+function listNames(names: string[]): string {
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
