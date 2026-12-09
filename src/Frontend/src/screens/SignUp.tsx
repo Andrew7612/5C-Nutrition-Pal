@@ -1,19 +1,23 @@
 import { useState } from 'react'
+import { authEnabled } from '../auth'
 import { Logo } from '../components/Logo'
 import { PrimaryButton, Screen } from '../components/ui'
 import { isValidEmail, type OnboardingData } from '../onboarding'
 
-const inputClass =
+export const inputClass =
   'h-13 w-full rounded-xl border border-line bg-white px-4 text-[16px] outline-none placeholder:text-[#a3a3a3] focus:border-ink focus:ring-1 focus:ring-ink'
 
 export function SignUp({
   data,
   update,
   onNext,
+  onLogIn,
 }: {
   data: OnboardingData
   update: (p: Partial<OnboardingData>) => void
   onNext: () => void
+  /** Only offered when real accounts exist (Supabase is configured). */
+  onLogIn?: () => void
 }) {
   const [touched, setTouched] = useState(false)
   const emailOk = isValidEmail(data.email)
@@ -36,6 +40,11 @@ export function SignUp({
             <PrimaryButton type="submit" disabled={touched && !valid}>
               Create account
             </PrimaryButton>
+            {onLogIn && (
+              <button type="button" onClick={onLogIn} className="mt-3 block w-full text-center text-[15px] font-medium text-c-blue">
+                I already have an account
+              </button>
+            )}
           </>
         }
       >
@@ -72,7 +81,9 @@ export function SignUp({
         <p className={`mt-3 text-[13px] ${touched && (emailError || passwordError) ? 'text-c-red' : 'text-muted'}`}>
           {touched && (emailError || passwordError)
             ? emailError || passwordError
-            : 'Any email works.'}
+            : authEnabled
+              ? "You'll use these to log in. We'll set up the rest next."
+              : 'Any email works.'}
         </p>
       </Screen>
     </form>
