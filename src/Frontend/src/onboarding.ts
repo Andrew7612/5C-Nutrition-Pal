@@ -3,6 +3,19 @@ export type College = 'Pomona' | 'CMC' | 'Scripps' | 'Harvey Mudd' | 'Pitzer'
 export const HALLS = ['Frary', 'Frank', 'Collins', 'Malott', 'Hoch', 'McConnell'] as const
 export type Hall = (typeof HALLS)[number]
 
+/**
+ * Each hall's color on the menu's hall buttons: Frank and Frary blue (Pomona), Collins red, Malott green,
+ * Hoch yellow, McConnell orange. Full class names so Tailwind keeps them. `on` is the selected button.
+ */
+export const HALL_COLORS: Record<Hall, { on: string; off: string }> = {
+  Frary: { on: 'border-c-blue bg-c-blue text-white', off: 'border-c-blue bg-white text-ink' },
+  Frank: { on: 'border-c-blue bg-c-blue text-white', off: 'border-c-blue bg-white text-ink' },
+  Collins: { on: 'border-c-red bg-c-red text-white', off: 'border-c-red bg-white text-ink' },
+  Malott: { on: 'border-c-green bg-c-green text-white', off: 'border-c-green bg-white text-ink' },
+  Hoch: { on: 'border-c-yellow bg-c-yellow text-ink', off: 'border-c-yellow bg-white text-ink' },
+  McConnell: { on: 'border-c-orange bg-c-orange text-white', off: 'border-c-orange bg-white text-ink' },
+}
+
 /** Each college's home dining hall, shown first on menus. */
 export const COLLEGES: { name: College; hall: Hall }[] = [
   { name: 'Pomona', hall: 'Frary' },

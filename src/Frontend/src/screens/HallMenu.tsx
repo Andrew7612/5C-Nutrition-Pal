@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { BackTitle, Page, Segmented, SectionLabel } from '../components/app'
-import { Chip, PrimaryButton } from '../components/ui'
+import { PrimaryButton } from '../components/ui'
 import { allergensIn, allergensUnknown, byStation, fitsDiet, getClosedHalls, getMenu, hasNutrition, isFeatured, rowName, rowNutrients, rowStation, useMenu, usingSampleMenus, type MenuRow } from '../menu'
-import { HALLS, homeHall, MEALS, type Hall, type Meal } from '../onboarding'
+import { HALL_COLORS, HALLS, homeHall, MEALS, type Hall, type Meal } from '../onboarding'
 import { dayKey, newId, type LogEntry, type Profile } from '../store'
 
 export function HallMenu({ profile, meal: startMeal, onBack, onSave }: { profile: Profile; meal: Meal; onBack: () => void; onSave: (e: LogEntry[]) => void }) {
@@ -116,19 +116,16 @@ export function HallMenu({ profile, meal: startMeal, onBack, onSave }: { profile
       <SectionLabel>Dining hall</SectionLabel>
       <div className="flex flex-wrap gap-2">
         {HALLS.map((h) => (
-          <Chip
+          <HallButton
             key={h}
+            hall={h}
             selected={h === hall}
-            disabled={closed.includes(h)}
+            closed={closed.includes(h)}
             onClick={() => {
               setHall(h)
               setHallTapped(true)
             }}
-            className="min-h-10 px-3.5 text-[14px]"
-          >
-            {h}
-            {closed.includes(h) && <span className="text-[12px] font-normal">· Closed</span>}
-          </Chip>
+          />
         ))}
       </div>
       {closed.length > 0 && (
@@ -215,4 +212,23 @@ function toggleIn(set: Set<string>, key: string): Set<string> {
 /** "Frank", "Frank and Hoch", "Frank, Hoch and Collins". */
 function listNames(names: string[]): string {
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** A dining hall button in the hall's own color. Closed halls are grayed out whatever their color. */
+function HallButton({ hall, selected, closed, onClick }: { hall: Hall; selected: boolean; closed: boolean; onClick: () => void }) {
+  const color = HALL_COLORS[hall]
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      disabled={closed}
+      onClick={onClick}
+      className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border-2 px-3.5 text-[14px] font-semibold transition ${
+        closed ? 'border-line bg-white/50 font-medium text-ink/35' : `active:scale-[0.97] ${selected ? `${color.on} shadow-sm` : color.off}`
+      }`}
+    >
+      {hall}
+      {closed && <span className="text-[12px] font-normal">· Closed</span>}
+    </button>
+  )
 }
