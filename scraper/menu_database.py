@@ -5,7 +5,7 @@
 """
 Shared menu layer for all six dining halls.
 
-    python scraper/menu_database.py             scrape every hall, standardize, upload to Supabase
+    python scraper/menu_database.py             scrape every hall for today and tomorrow, standardize, upload
     python scraper/menu_database.py --dry-run   same, but print a summary instead of uploading
 
 Each scraper keeps its own fetching and parsing. This file turns their records into
@@ -30,6 +30,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+from serve_days import serve_days
 
 
 def to_number(value) -> int | float | None:
@@ -318,33 +320,49 @@ def ba_labels(raw_menu):
     return labels
 
 
-def load_all_rows():
-    """Run every scraper and return (rows, failed_scrapers).
+# one module per hall, so one bad site doesn't sink the others; each has scrape_day(day)
+# returning (parsed records, raw Bon Appetit menu or None)
+HALL_MODULES = [
+    "bonappetit.collins",
+    "bonappetit.malott",
+    "bonappetit.mcconnell",
+    "frank_frary.frank",
+    "frank_frary.frary",
+    "hoch.hoch",
+]
 
-    One broken scraper doesn't stop the others; it's reported in failed_scrapers."""
+
+def load_all_rows(days=None):
+    """Run every scraper for each day (default: today and tomorrow, Pacific time)
+    and return (rows, failed), where failed lists "module day" strings.
+
+    One broken scraper or day doesn't stop the others; it's reported in failed."""
+    days = days or serve_days()
     rows, failed = [], []
-    sources = [
-        # one module per hall, so one bad site doesn't sink the others
-        ("bonappetit.collins", [("MENU", "RAW")]),
-        ("bonappetit.malott", [("MENU", "RAW")]),
-        ("bonappetit.mcconnell", [("MENU", "RAW")]),
-        ("frank_frary.frank", [("MENU", None)]),   # separate modules, so one bad
-        ("frank_frary.frary", [("MENU", None)]),   # Pomona feed doesn't sink both halls
-        ("hoch.hoch", [("parsedMenu", None)]),
-    ]
-    for module_name, menus in sources:
+    for module_name in HALL_MODULES:
         try:
             module = importlib.import_module(module_name)
-            for parsed_name, raw_name in menus:
-                labels = ba_labels(getattr(module, raw_name)) if raw_name else None
-                for record in getattr(module, parsed_name):
+        except Exception as e:
+            print(f"FAILED: {module_name}: {type(e).__name__}: {e}", file=sys.stderr)
+            failed.extend(f"{module_name} {day}" for day in days)
+            continue
+        for day in days:
+            try:
+                parsed, raw = module.scrape_day(day)
+                labels = ba_labels(raw) if raw is not None else None
+                day_rows = []
+                for record in parsed:
                     if not record:
                         continue
                     item_labels = labels.get(str(record.get("itemID"))) if labels else None
-                    rows.extend(to_row(record, item_labels))
-        except Exception as e:
-            print(f"FAILED: {module_name}: {type(e).__name__}: {e}", file=sys.stderr)
-            failed.append(module_name)
+                    day_rows.extend(to_row(record, item_labels))
+                wrong_day = {r["serve_date"] for r in day_rows} - {day}
+                if wrong_day:
+                    raise ValueError(f"asked for {day} but got rows for {sorted(map(str, wrong_day))}")
+                rows.extend(day_rows)
+            except Exception as e:
+                print(f"FAILED: {module_name} {day}: {type(e).__name__}: {e}", file=sys.stderr)
+                failed.append(f"{module_name} {day}")
     return rows, failed
 
 
@@ -430,19 +448,21 @@ def upload_menu_items(rows):
 
 
 def summarize(rows):
-    by_hall = {}
+    by_day = {}
     for row in rows:
-        by_hall[row["dining_hall"]] = by_hall.get(row["dining_hall"], 0) + 1
-    for hall, count in sorted(by_hall.items()):
-        print(f"  {hall}: {count} rows")
+        key = (str(row["serve_date"]), row["dining_hall"])
+        by_day[key] = by_day.get(key, 0) + 1
+    for (day, hall), count in sorted(by_day.items()):
+        print(f"  {day} {hall}: {count} rows")
     print(f"  total: {len(rows)} rows")
 
 
 if __name__ == "__main__":
     all_rows, failed_scrapers = load_all_rows()
-    if "--dry-run" in sys.argv:
-        summarize(all_rows)
-    else:
+    print("Rows scraped per day and hall:")
+    summarize(all_rows)
+    if "--dry-run" not in sys.argv:
         upload_menu_items(all_rows)
     if failed_scrapers:
+        print(f"Failed halls: {', '.join(failed_scrapers)}", file=sys.stderr)
         sys.exit(1)   # marks the GitHub Actions run as failed so someone notices

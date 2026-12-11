@@ -30,28 +30,39 @@ Filtered items for today's menu
 
 import requests
 import json
-from datetime import datetime
-from zoneinfo import ZoneInfo
-
-today = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y%m%d")
+from functools import lru_cache
 
 # print(os.getenv("DATABASE_URL"))
 
 #extraction--------------------------------
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "Accept": "application/json, text/javascript, */*;q=0.8",
+}
 # Shared helpers only: nothing is fetched on import. frank.py and frary.py each
 # call scrape() on their own feed, so one broken feed doesn't take down the other.
 
 
+@lru_cache(maxsize=None)   # one download per run, shared by today and tomorrow
 def cleanJSON(url):
     '''makes the given json parsable by extracting the parts that matter
     abstracting for frank or frary'''
-    response = requests.get(url, timeout=10)
+    for attempt in range(2):   # retry once on a timeout or dropped connection
+        try:
+            response = requests.get(url, headers=HEADERS, timeout=30)
+            break
+        except requests.RequestException:
+            if attempt == 1:
+                raise
     text = response.text
     start = text.find("{")
     end = text.rfind("}") #text is a jsonp file, json file is in between the {}
 
-    if start == -1 or end == -1 or end < start:
-        raise ValueError(f"No JSON object found: {text[:200]!r}")
+    if response.status_code != 200 or start == -1 or end == -1 or end < start:
+        snippet = " ".join(text[:200].split())
+        raise ValueError(f"No JSON object found (HTTP {response.status_code}): {snippet!r}")
 
     data = json.loads(text[start:end + 1])
     finalMenu = (data["EatecExchange"])["menu"]
@@ -222,10 +233,12 @@ def parseLocation(locationDict):
 #print(parseLocation(testLocation2))
 
 
-def entireMenu(entireMenu):
+def entireMenu(entireMenu, day):
+    '''parsed items for one day (a datetime.date); the feed lists about a week'''
+    servedate = day.strftime("%Y%m%d")
     toReturn = []
     for location in entireMenu:
-        if location.get("@servedate") != today:   # skip other days before parsing
+        if location.get("@servedate") != servedate:   # skip other days before parsing
             continue
         parsed = parseLocation(location)
         if parsed:
@@ -233,7 +246,7 @@ def entireMenu(entireMenu):
     return toReturn
 
 
-def scrape(url):
-    '''fetch one hall's feed and return today's parsed items'''
-    return entireMenu(cleanJSON(url))
+def scrape(url, day):
+    '''fetch one hall's feed (once per run) and return that day's parsed items'''
+    return entireMenu(cleanJSON(url), day)
 

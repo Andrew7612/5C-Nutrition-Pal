@@ -29,27 +29,68 @@ import re
 
 #extraction---------------------------------------
 # Shared helpers only: nothing is fetched on import. collins.py, malott.py and
-# mcconnell.py each call scrape() on their own site, so one broken site doesn't
+# mcconnell.py each call scrape() on their own site, once per day, so one broken site doesn't
 # take down the other two.
 
 
-def cleanJSON(url):
-    '''makes the given html -> json parsable by extracting the parts that matter'''
-    response = requests.get(url, timeout=10)
-    html = response.text
-    decoder = json.JSONDecoder()
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
 
+
+def fetch(url, attempts=2):
+    '''GET the page, retrying once. Returns the html, or None when the site loaded
+    but has no menu for that day (not posted yet, or the hall is closed).
+    Anything else raises with the status and the start of the body, so a
+    Cloudflare block shows up plainly in the GitHub Actions log.'''
+    for attempt in range(attempts):
+        try:
+            response = requests.get(url, headers=HEADERS, timeout=30)
+            break
+        except requests.RequestException:
+            if attempt == attempts - 1:
+                raise
+    html = response.text
+    if response.status_code == 200 and "Bamco.menu_items =" in html:
+        return html
+    if response.status_code == 200 and "site-panel__cafenav" in html:
+        return None   # a real Bon Appetit page, just without a menu for that day
+    snippet = " ".join(html[:200].split())
+    raise ValueError(
+        f"No menu on page (HTTP {response.status_code}, "
+        f"server={response.headers.get('Server')}): {snippet!r}"
+    )
+
+
+def cleanJSON(url, day):
+    '''fetch one day's page (url is the cafe's base url, day a datetime.date)
+    and pull out its menu items; returns (items by id, date string)'''
+    date = day.isoformat()
+    html = fetch(f"{url.rstrip('/')}/{date}/")
+    if html is None:
+        print(f"No menu posted at {url} for {date}")
+        return ({}, date)
+
+    # date pages tag their meal sections with data-start-date / data-end-date;
+    # make sure the site really sent the day we asked for
+    page_dates = set(re.findall(r'data-(?:start|end)-date="(\d{4}-\d{2}-\d{2})"', html))
+    if page_dates and date not in page_dates:
+        raise ValueError(f"Asked {url} for {date} but the page is for {sorted(page_dates)}")
+
+    decoder = json.JSONDecoder()
     start = html.index("{", html.index("Bamco.menu_items ="))
     finalMenu, _ = decoder.raw_decode(html, start)
-
-    date = re.search(r'/(\d{4}-\d{2}-\d{2})/"[^>]*>\s*Today\s*<', html).group(1)
+    for item in finalMenu.values():
+        item["date"] = date
 
     for m in re.finditer(r"Bamco\.dayparts\['\d+'\]\s*=\s*", html):
         daypart, _ = decoder.raw_decode(html, m.end())
         for station in daypart["stations"]:
             for item_id in station["items"]:
                 if item_id in finalMenu:
-                    finalMenu[item_id]["date"] = date
                     finalMenu[item_id].setdefault("meals", []).append(daypart["label"].strip())
 
     return (finalMenu, date)
@@ -160,10 +201,10 @@ def entireMenu(menu, diningHall):
     return [parseItem(item, diningHall) for item in menu.values()]
 
 
-def scrape(url, diningHall):
-    '''fetch one hall's site and return (raw menu, parsed items)
+def scrape(url, diningHall, day):
+    '''fetch one hall's menu for one day and return (raw menu, parsed items)
     the raw menu is kept because menu_database.py reads allergen labels from it'''
-    raw, _ = cleanJSON(url)
+    raw, _ = cleanJSON(url, day)
     return raw, entireMenu(raw, diningHall)
 
 

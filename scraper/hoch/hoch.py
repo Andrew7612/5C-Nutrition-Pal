@@ -18,7 +18,8 @@ or put it in a .env file (and keep .env out of git).
 
 import os
 import json
-from datetime import date as Date
+from datetime import date as Date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 import requests
 import re
@@ -46,8 +47,10 @@ HEADERS = {
 def fetchMenu(day=None):
     '''gets one day's menu from the Sodexo API (defaults to today)
     returns (list of meal sections, date string)'''
-    day = day or Date.today()
-    response = requests.get(URL, params={"date": day.isoformat()}, headers=HEADERS, timeout=10)
+    # Pacific time, like the other scrapers: GitHub's runners use UTC, so Date.today()
+    # would fetch tomorrow's menu for any run after 4pm Pacific.
+    day = day or datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    response = requests.get(URL, params={"date": day.isoformat()}, headers=HEADERS, timeout=30)
     response.raise_for_status()
     data = response.json()
 
@@ -61,17 +64,14 @@ def fetchMenu(day=None):
     return (sections, day.isoformat())
 
 
-#sections elements are separated by meal
-output = fetchMenu()        # or fetchMenu(Date(2026, 11, 2)) for a specific day
-date = output[1]
-menu_hoch = output[0]
-
-items = [
-    item
-    for section in menu_hoch
-    for group in section["groups"]
-    for item in group["items"]
-]
+def menuItems(sections):
+    '''sections are separated by meal; flatten them into one list of items'''
+    return [
+        item
+        for section in sections or []
+        for group in section["groups"]
+        for item in group["items"]
+    ]
 
 #parsing-----------------------------------------
 
@@ -101,8 +101,8 @@ def unit(value, n=None):
     return match.group() if match else None
 
 
-def parseItem(itemDict):
-    '''itemDict is one item in the menu'''
+def parseItem(itemDict, date):
+    '''itemDict is one item in the menu; date is its serve date ("2026-12-10")'''
     item = itemDict
     for key, value in item.items():
         if value == '':
@@ -158,13 +158,17 @@ def parseItem(itemDict):
     return info
 
 
-def entireMenu(menu):
+def entireMenu(menu, date):
     '''parse the entire menu by iterating parseByMeal over the menu
     return a list of dicts (append all the meals together)'''
-    return [parseItem(item) for item in menu if item["ingredients"] != "Peripherals Fall Menu"]
+    return [parseItem(item, date) for item in menu if item["ingredients"] != "Peripherals Fall Menu"]
 
-parsedMenu = entireMenu(items)
-#print(parsedMenu)
+
+def scrape_day(day):
+    '''one day's parsed items, for menu_database.py; returns (parsed items, None)
+    (None because Hoch has no raw label data, unlike the Bon Appetit halls)'''
+    sections, date = fetchMenu(day)
+    return entireMenu(menuItems(sections), date), None
 
 #uploading-----------------------------------------
 """
@@ -267,4 +271,4 @@ def load(data, db_url=DB_URL):
     print(f"Flag columns ({len(flags)}): {', '.join(name[n] for n in flags)}")
 
 # if __name__ == "__main__":
-#     load(parsedMenu)
+#     load(scrape_day(None)[0])
